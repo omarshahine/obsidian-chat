@@ -39,6 +39,7 @@ export function getModelDisplayName(provider: string, modelId: string): string {
 
 export class ChatSettingTab extends PluginSettingTab {
   plugin: ChatPlugin;
+  private refreshGeneration = 0;
 
   constructor(app: App, plugin: ChatPlugin) {
     super(app, plugin);
@@ -152,7 +153,7 @@ export class ChatSettingTab extends PluginSettingTab {
 
     // ─── Model ────────────────────────────────────────────────────────
     const cached = modelCache.get(s.provider);
-    const models = cached || FALLBACK_MODELS[s.provider] || FALLBACK_MODELS.anthropic;
+    const models = cached?.length ? cached : FALLBACK_MODELS[s.provider] || FALLBACK_MODELS.anthropic;
 
     const modelSetting = new Setting(containerEl)
       .setName("Model")
@@ -183,9 +184,16 @@ export class ChatSettingTab extends PluginSettingTab {
           .setTooltip("Fetch models from API")
           .onClick(async () => {
             btn.setDisabled(true);
+            const generation = ++this.refreshGeneration;
+            const snapshot = { ...s };
+            const current = () => generation === this.refreshGeneration
+              && s === this.plugin.settings
+              && s.provider === snapshot.provider && s.baseUrl === snapshot.baseUrl
+              && s.apiKey === snapshot.apiKey && s.model === snapshot.model;
             try {
-              const fetched = await fetchModelsFromAPI(s);
-              modelCache.set(s.provider, fetched);
+              const fetched = await fetchModelsFromAPI(snapshot);
+              if (!current()) return;
+              modelCache.set(snapshot.provider, fetched);
               new Notice(`Loaded ${fetched.length} models`);
               if (!s.model && fetched.length > 0) {
                 s.model = fetched[0].value;
@@ -194,7 +202,9 @@ export class ChatSettingTab extends PluginSettingTab {
               this.display();
             } catch (e) {
               const msg = e instanceof Error ? e.message : String(e);
-              new Notice(`Failed to fetch models: ${msg}`);
+              if (current()) new Notice(`Failed to fetch models: ${msg}`);
+            } finally {
+              btn.setDisabled(false);
             }
           })
       );
@@ -299,20 +309,19 @@ async function fetchCustomModels(settings: ChatPlugin["settings"]): Promise<Mode
       },
       throw: false,
     });
-  } catch {
-    // Fall back to default list if model endpoint fails
-    return FALLBACK_MODELS.custom;
+  } catch (error) {
+    throw new Error(error instanceof Error ? error.message : String(error));
   }
 
   if (response.status !== 200) {
-    return FALLBACK_MODELS.custom;
+    throw new Error(`Model endpoint returned HTTP ${response.status}`);
   }
 
   const models = (response.json?.data || [])
     .filter((m: { id: string }) => m.id && !m.id.startsWith("ft:"))
     .map((m: { id: string }) => ({ value: m.id, label: m.id }));
 
-  return models.length > 0 ? models : FALLBACK_MODELS.custom;
+  return models;
 }
 
 async function fetchAnthropicModels(apiKey: string): Promise<ModelOption[]> {

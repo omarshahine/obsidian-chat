@@ -101,10 +101,12 @@ async function ensureParentFolder(app: App, filePath: string): Promise<void> {
 }
 
 function findFrontmatterEnd(content: string): number {
-  if (!content.startsWith("---")) return -1;
-  const secondDash = content.indexOf("---", 3);
-  if (secondDash === -1) return -1;
-  return secondDash + 3;
+  const opening = /^(?:\uFEFF)?---[ \t]*\r?\n/.exec(content);
+  if (!opening) return -1;
+  const closing = /^---[ \t]*(?=\r?$)/gm;
+  closing.lastIndex = opening[0].length;
+  const match = closing.exec(content);
+  return match ? match.index + match[0].length : -1;
 }
 
 // ─── Tool Implementations ───────────────────────────────────────────────────
@@ -195,7 +197,8 @@ async function editDocument(
           case "after_frontmatter": {
             const fmEnd = findFrontmatterEnd(data);
             if (fmEnd === -1) return content + "\n" + data;
-            return data.substring(0, fmEnd) + "\n" + content + data.substring(fmEnd);
+            const newline = data.includes("\r\n") ? "\r\n" : "\n";
+            return data.substring(0, fmEnd) + newline + content + data.substring(fmEnd);
           }
           default:
             return data; // Unknown position, return unchanged
@@ -222,7 +225,7 @@ async function searchVault(
   const searchContent = input.searchContent as boolean | undefined;
   const limit = Math.min((input.limit as number) || 10, 50);
 
-  const files = app.vault.getMarkdownFiles();
+  const files = app.vault.getFiles();
   const results: string[] = [];
 
   for (const file of files) {
@@ -233,7 +236,7 @@ async function searchVault(
       continue;
     }
 
-    if (searchContent) {
+    if (searchContent && file.extension === "md") {
       // cachedRead() avoids redundant disk reads
       const content = await app.vault.cachedRead(file);
       const lowerContent = content.toLowerCase();
@@ -484,7 +487,7 @@ function getCurrentDatetime(): ToolResult {
     second: "2-digit",
     timeZoneName: "short",
   });
-  const dateOnly = now.toISOString().split("T")[0]; // YYYY-MM-DD for daily notes
+  const dateOnly = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`; // YYYY-MM-DD for daily notes
 
   return {
     result: `Local: ${local}\nISO: ${iso}\nDate: ${dateOnly}`,

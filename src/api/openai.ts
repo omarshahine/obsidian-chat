@@ -192,6 +192,8 @@ function fromResponsesOutput(data: Record<string, unknown>): UnifiedResponse {
       for (const part of item.content as Array<Record<string, unknown>>) {
         if (part.type === "output_text" && typeof part.text === "string") {
           content.push({ type: "text", text: part.text });
+        } else if (part.type === "refusal" && typeof part.refusal === "string") {
+          content.push({ type: "text", text: part.refusal });
         }
       }
     } else if (item.type === "function_call") {
