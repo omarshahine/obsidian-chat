@@ -22,6 +22,14 @@ export function lineDiff(before: string, after: string): DiffRow[] {
   const n = a.length;
   const m = b.length;
 
+  // Bound both memory and work before allocating the quadratic table.
+  if ((n + 1) * (m + 1) > 1_000_000) {
+    return [
+      ...a.map((text): DiffRow => ({ type: "del", text })),
+      ...b.map((text): DiffRow => ({ type: "add", text })),
+    ];
+  }
+
   // LCS length table.
   const lcs: number[][] = Array.from({ length: n + 1 }, () =>
     new Array<number>(m + 1).fill(0)

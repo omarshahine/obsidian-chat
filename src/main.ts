@@ -288,26 +288,40 @@ export default class ChatPlugin extends Plugin {
 
   // ─── Chat history persistence ─────────────────────────────────────────
 
+  private historyPath(): string {
+    const directory = this.manifest.dir || `${this.app.vault.configDir}/plugins/${this.manifest.id}`;
+    return `${directory}/chat-state.json`;
+  }
+
   async saveChatHistory(): Promise<void> {
     try {
       const state = this.sessions.toPersisted();
       await this.app.vault.adapter.write(
-        ".obsidian/plugins/obsidian-chat/chat-state.json",
+        this.historyPath(),
         JSON.stringify(state)
       );
     } catch {
-      // Persistence is best-effort
+      new Notice("Could not save chat history. Check vault storage access.");
+      // Keep the in-memory sessions available
     }
   }
 
   private async loadChatHistory(): Promise<void> {
     try {
-      const raw = await this.app.vault.adapter.read(
-        ".obsidian/plugins/obsidian-chat/chat-state.json"
-      );
+      const adapter = this.app.vault.adapter;
+      const path = this.historyPath();
+      const legacy = ".obsidian/plugins/obsidian-chat/chat-state.json";
+      let source = path;
+      // The legacy location belongs to this plugin only. Never overwrite a
+      // current file, even when that file is unreadable or malformed.
+      if (!(await adapter.exists(path)) && path !== legacy && await adapter.exists(legacy)) {
+        source = legacy;
+      }
+      const raw = await adapter.read(source);
       // Handles both the multi-session shape and the older single
       // conversation, which is migrated into one session.
       this.sessions.restore(JSON.parse(raw));
+      if (source !== path) await this.saveChatHistory();
     } catch {
       // No saved state or parse error — start fresh
     }
@@ -319,9 +333,10 @@ export default class ChatPlugin extends Plugin {
     const saved = (await this.loadData()) || {};
     this.settings = Object.assign({}, DEFAULT_SETTINGS, saved);
 
-    // Fall back to default model if saved model is empty
-    if (!this.settings.model) {
-      this.settings.model = DEFAULT_SETTINGS.model;
+    // An explicitly empty model is a saved custom-model choice.
+    if (!("model" in saved)) {
+      this.settings.model = this.settings.provider === "anthropic" ? DEFAULT_SETTINGS.model
+        : this.settings.provider === "openai" ? "gpt-5.3-codex" : "";
     }
 
     // Load API key for the current provider from SecretStorage
