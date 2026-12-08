@@ -198,3 +198,29 @@ for (const provider of ['anthropic', 'custom']) {
     });
   }
 }
+
+test('search stops visiting files once notes fill the total limit', async () => {
+  function* files() {
+    yield {path: 'match.png', extension: 'png'};
+    yield {path: 'match2.png', extension: 'png'};
+    yield {path: 'match.md', extension: 'md'};
+    yield {get extension() {throw Error('visited after note quota filled');}};
+  }
+  const result = await executor()({vault: {getFiles: files}}, 'search_vault', {query: 'match', limit: 1}, () => {});
+  assert.equal(result.result, 'Found 1 result(s):\n- match.md');
+});
+test('large one-sided trimmed diffs avoid LCS allocation', () => {
+  class NoLcsArray extends Array {
+    static from() {throw Error('unexpected LCS allocation');}
+  }
+  const {lineDiff} = load('src/util/diff.ts', {}, {Array: NoLcsArray});
+  const large = ['first', ...Array(400000).fill('removed'), 'last'].join('\n');
+  const small = 'first\nlast';
+  for (const [before, after, type] of [[large, small, 'del'], [small, large, 'add']]) {
+    const rows = lineDiff(before, after);
+    assert.equal(rows.length, 400002);
+    assert.equal(rows[0].type, 'ctx');
+    assert.equal(rows.at(-1).type, 'ctx');
+    assert.equal(rows.slice(1, -1).every(row => row.type === type && row.text === 'removed'), true);
+  }
+});

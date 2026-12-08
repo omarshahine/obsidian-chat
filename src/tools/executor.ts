@@ -230,6 +230,7 @@ async function searchVault(
   const attachments: string[] = [];
 
   for (const file of files) {
+    if (notes.length >= limit) break;
     const results = file.extension === "md" ? notes : attachments;
     if (results.length >= limit) continue;
 
