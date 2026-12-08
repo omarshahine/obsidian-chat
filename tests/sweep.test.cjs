@@ -224,3 +224,20 @@ test('large one-sided trimmed diffs avoid LCS allocation', () => {
     assert.equal(rows.slice(1, -1).every(row => row.type === type && row.text === 'removed'), true);
   }
 });
+
+for (const limit of [0.5, 1.5, 0, -1, NaN, Infinity]) {
+  test('attachment-only search normalizes limit ' + limit, async () => {
+    const result = await executor()({vault: {getFiles: () => [{path: 'match.png', extension: 'png'}]}}, 'search_vault', {query: 'match', limit}, () => {});
+    assert.equal(result.result, 'Found 1 result(s):\n- match.png');
+  });
+}
+test('large diff without common edges does not slice input arrays', () => {
+  const {lineDiff} = load('src/util/diff.ts');
+  const before = Array(1100).fill('before');
+  const after = Array(1100).fill('after');
+  for (const lines of [before, after]) lines.slice = () => {throw Error('unnecessary input copy');};
+  const rows = lineDiff({split: () => before}, {split: () => after});
+  assert.equal(rows.length, 2200);
+  assert.equal(rows.slice(0, 1100).every(row => row.type === 'del'), true);
+  assert.equal(rows.slice(1100).every(row => row.type === 'add'), true);
+});

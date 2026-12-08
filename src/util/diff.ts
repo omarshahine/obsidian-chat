@@ -39,14 +39,13 @@ function diffLines(a: string[], b: string[]): DiffRow[] {
     let suffix = 0;
     while (suffix < n - prefix && suffix < m - prefix &&
       a[n - suffix - 1] === b[m - suffix - 1]) suffix++;
-    const middleA = a.slice(prefix, n - suffix);
-    const middleB = b.slice(prefix, m - suffix);
-    const middle = prefix || suffix
-      ? diffLines(middleA, middleB)
-      : [
-          ...middleA.map((text): DiffRow => ({ type: "del", text })),
-          ...middleB.map((text): DiffRow => ({ type: "add", text })),
-        ];
+    if (prefix === 0 && suffix === 0) {
+      return [
+        ...a.map((text): DiffRow => ({ type: "del", text })),
+        ...b.map((text): DiffRow => ({ type: "add", text })),
+      ];
+    }
+    const middle = diffLines(a.slice(prefix, n - suffix), b.slice(prefix, m - suffix));
     return [
       ...a.slice(0, prefix).map((text): DiffRow => ({ type: "ctx", text })),
       ...middle,
