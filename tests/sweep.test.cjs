@@ -36,13 +36,32 @@ test('OpenAI refusal remains visible in text order', async () => {
   const response = await api.sendOpenAIMessage({}, [], [], '', {});
   assert.equal(response.content.map(p => p.text).join('|'), 'before|declined|after');
 });
-test('large diff falls back before quadratic allocation and retains both sides', () => {
+test('large diffs preserve context around small edits, including blank lines', () => {
   const {lineDiff} = load('src/util/diff.ts');
-  const rows = lineDiff(Array(1100).fill('same').join('\n'), Array(1100).fill('same').join('\n'));
+  const before = Array.from({length: 1100}, (_, i) => 'line ' + i);
+  for (const replacement of ['changed', '']) {
+    const after = [...before]; after[550] = replacement;
+    const rows = lineDiff(before.join('\n'), after.join('\n'));
+    assert.equal(rows.filter(r => r.type === 'ctx').length, 1099);
+    assert.equal(rows.find(r => r.type === 'del').text, 'line 550');
+    assert.equal(rows.find(r => r.type === 'add').text, replacement);
+  }
+  assert.equal(lineDiff(before.join('\n'), before.join('\n')).length, 1100);
+  const rows = lineDiff(before.join('\n'), Array(1100).fill('other').join('\n'));
   assert.equal(rows.length, 2200);
-  assert.equal(rows[0].type, 'del');
-  assert.equal(rows[1100].type, 'add');
 });
+test('attachment matches do not consume the note search quota', async () => {
+  const files = [
+    ...Array.from({length: 4}, (_, i) => ({path: 'match' + i + '.png', extension: 'png'})),
+    {path: 'match.md', extension: 'md'}, {path: 'content.md', extension: 'md'},
+  ];
+  const result = await executor()({vault: {getFiles: () => files, cachedRead: async () => 'match'}}, 'search_vault', {query: 'match', searchContent: true, limit: 2}, () => {});
+  assert.match(result.result, /Found 4 result/);
+  assert.match(result.result, /match.md/);
+  assert.match(result.result, /content.md/);
+  assert.doesNotMatch(result.result, /match2.png/);
+});
+
 function pluginFixture(adapter = {}) {
   const notices = [];
   const types = load('src/types.ts');
@@ -139,3 +158,33 @@ test('empty successful custom discovery does not auto-select fallback models', a
   assert.equal(f.plugin.settings.model, '');
   assert.deepEqual(f.notices, ['Loaded 0 models']);
 });
+
+test('history save failures notify once until storage recovers', async () => {
+  let failing = true;
+  const {plugin, notices} = pluginFixture({write: async () => {if (failing) throw Error('unavailable');}});
+  await plugin.saveChatHistory(); await plugin.saveChatHistory();
+  assert.equal(notices.length, 1);
+  failing = false; await plugin.saveChatHistory();
+  failing = true; await plugin.saveChatHistory();
+  assert.equal(notices.length, 2);
+});
+for (const provider of ['anthropic', 'custom']) {
+  for (const outcome of ['failed', 'stopped']) {
+    test(provider + ' ' + outcome + ' turn invalidates the previous OpenAI chain', async () => {
+      let reject;
+      const settings = {provider};
+      const {AgentLoop} = load('src/agent/loop.ts', {
+        '../api/client': {sendMessage: () => new Promise((_, fail) => {reject = fail;})},
+        '../api/openai': {clearOpenAIState: s => {s.previousResponseId = null;}},
+        '../tools/registry': {TOOL_DEFINITIONS: []}, '../tools/executor': {},
+        './context': {buildContext: () => ({})}, './system-prompt': {buildSystemPrompt: () => '', buildContextMessage: () => ''}, obsidian: {},
+      });
+      const loop = new AgentLoop({}, settings);
+      loop.openaiState.previousResponseId = 'previous';
+      const run = loop.run('message', {onThinking(){}, onResponse(){}, onError(){}});
+      if (outcome === 'stopped') loop.abort();
+      reject(new Error('failed')); await run;
+      assert.equal(loop.exportOpenAIState().previousResponseId, null);
+    });
+  }
+}

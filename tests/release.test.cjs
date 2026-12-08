@@ -1,11 +1,24 @@
-const {test} = require('node:test');
+const {test, afterEach} = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {spawnSync} = require('node:child_process');
+const fixtureRoots = [];
+afterEach(() => {
+  for (const root of fixtureRoots.splice(0)) {
+    if (process.platform === 'darwin') {
+      const cleanup = spawnSync('/usr/bin/trash', [root]);
+      assert.equal(cleanup.status, 0, String(cleanup.stderr));
+    } else {
+      fs.rmSync(root, {recursive: true, force: true});
+    }
+    assert.equal(fs.existsSync(root), false);
+  }
+});
 function fixture({remote = 'commit', dry = true} = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'chat-release-test-'));
+  fixtureRoots.push(root);
   fs.mkdirSync(path.join(root, 'scripts')); fs.mkdirSync(path.join(root, 'bin'));
   fs.copyFileSync('scripts/release.sh', path.join(root, 'scripts/release.sh'));
   for (const file of ['manifest.json', 'package.json', 'package-lock.json', 'versions.json']) fs.copyFileSync(file, path.join(root, file));

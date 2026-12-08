@@ -235,6 +235,10 @@ export class AgentLoop {
 
       callbacks.onThinking();
 
+      // Invalidate the live chain before dispatch, including failed or stopped turns.
+      if (this.settings.provider === "anthropic" || this.settings.provider === "custom") {
+        clearOpenAIState(this.openaiState);
+      }
       const requestState = { ...this.openaiState };
       let response;
       try {

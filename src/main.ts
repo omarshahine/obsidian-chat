@@ -22,6 +22,7 @@ export default class ChatPlugin extends Plugin {
    * history through a shared loop.
    */
   sessions!: SessionStore;
+  private historySaveFailed = false;
 
   async onload(): Promise<void> {
     await this.loadSettings();
@@ -300,8 +301,12 @@ export default class ChatPlugin extends Plugin {
         this.historyPath(),
         JSON.stringify(state)
       );
+      this.historySaveFailed = false;
     } catch {
-      new Notice("Could not save chat history. Check vault storage access.");
+      if (!this.historySaveFailed) {
+        this.historySaveFailed = true;
+        new Notice("Could not save chat history. Check vault storage access.");
+      }
       // Keep the in-memory sessions available
     }
   }
