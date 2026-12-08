@@ -19,14 +19,37 @@ export function lineDiff(before: string, after: string): DiffRow[] {
   // deletion (content: "") renders a spurious "+" empty-line addition.
   const a = before === "" ? [] : before.split("\n");
   const b = after === "" ? [] : after.split("\n");
+  return diffLines(a, b);
+}
+
+function diffLines(a: string[], b: string[]): DiffRow[] {
   const n = a.length;
   const m = b.length;
 
+  // Pure additions/deletions need no LCS table, including trimmed middles.
+  if (n === 0) return b.map((text): DiffRow => ({ type: "add", text }));
+  if (m === 0) return a.map((text): DiffRow => ({ type: "del", text }));
+
   // Bound both memory and work before allocating the quadratic table.
   if ((n + 1) * (m + 1) > 1_000_000) {
+    // Preserve common edges first. A small edit in a large document can then
+    // use the exact diff without allocating a table for the unchanged context.
+    let prefix = 0;
+    while (prefix < n && prefix < m && a[prefix] === b[prefix]) prefix++;
+    let suffix = 0;
+    while (suffix < n - prefix && suffix < m - prefix &&
+      a[n - suffix - 1] === b[m - suffix - 1]) suffix++;
+    if (prefix === 0 && suffix === 0) {
+      return [
+        ...a.map((text): DiffRow => ({ type: "del", text })),
+        ...b.map((text): DiffRow => ({ type: "add", text })),
+      ];
+    }
+    const middle = diffLines(a.slice(prefix, n - suffix), b.slice(prefix, m - suffix));
     return [
-      ...a.map((text): DiffRow => ({ type: "del", text })),
-      ...b.map((text): DiffRow => ({ type: "add", text })),
+      ...a.slice(0, prefix).map((text): DiffRow => ({ type: "ctx", text })),
+      ...middle,
+      ...a.slice(n - suffix).map((text): DiffRow => ({ type: "ctx", text })),
     ];
   }
 

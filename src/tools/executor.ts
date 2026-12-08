@@ -223,13 +223,18 @@ async function searchVault(
 ): Promise<ToolResult> {
   const query = (input.query as string).toLowerCase();
   const searchContent = input.searchContent as boolean | undefined;
-  const limit = Math.min((input.limit as number) || 10, 50);
+  const requestedLimit = typeof input.limit === "number" && Number.isFinite(input.limit)
+    ? input.limit : 10;
+  const limit = Math.max(1, Math.min(Math.floor(requestedLimit), 50));
 
   const files = app.vault.getFiles();
-  const results: string[] = [];
+  const notes: string[] = [];
+  const attachments: string[] = [];
 
   for (const file of files) {
-    if (results.length >= limit) break;
+    if (notes.length >= limit) break;
+    const results = file.extension === "md" ? notes : attachments;
+    if (results.length >= limit) continue;
 
     if (file.path.toLowerCase().includes(query)) {
       results.push(`- ${file.path}`);
@@ -250,6 +255,7 @@ async function searchVault(
     }
   }
 
+  const results = [...notes, ...attachments.slice(0, limit - notes.length)];
   if (results.length === 0) {
     return { result: `No results found for "${input.query}".`, isError: false };
   }

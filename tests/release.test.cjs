@@ -1,11 +1,19 @@
-const {test} = require('node:test');
+const {test, afterEach} = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {spawnSync} = require('node:child_process');
+const fixtureRoots = [];
+afterEach(() => {
+  for (const root of fixtureRoots.splice(0)) {
+    fs.rmSync(root, {recursive: true, force: true});
+    assert.equal(fs.existsSync(root), false);
+  }
+});
 function fixture({remote = 'commit', dry = true} = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'chat-release-test-'));
+  fixtureRoots.push(root);
   fs.mkdirSync(path.join(root, 'scripts')); fs.mkdirSync(path.join(root, 'bin'));
   fs.copyFileSync('scripts/release.sh', path.join(root, 'scripts/release.sh'));
   for (const file of ['manifest.json', 'package.json', 'package-lock.json', 'versions.json']) fs.copyFileSync(file, path.join(root, file));
@@ -37,7 +45,7 @@ elif name=='npm':
   for file in ['main.js','manifest.json','styles.css']: Path(file).write_text('synthetic')
 `;
   for (const name of ['git','gh','npm','trash']) {fs.writeFileSync(path.join(root, 'bin', name), stub); fs.chmodSync(path.join(root, 'bin', name), 0o755);}
-  const result = spawnSync('bash', [path.join(root, 'scripts/release.sh'), 'tag', '1.5.1', ...(dry ? ['--dry-run'] : [])], {encoding: 'utf8', env: {...process.env, PATH: path.join(root, 'bin') + ':' + process.env.PATH, CALL_LOG: log, REMOTE_RESULT: remote}});
+  const result = spawnSync('bash', [path.join(root, 'scripts/release.sh'), 'tag', '1.5.1', ...(dry ? ['--dry-run'] : [])], {encoding: 'utf8', env: {...process.env, TMPDIR: root, PATH: path.join(root, 'bin') + ':' + process.env.PATH, CALL_LOG: log, REMOTE_RESULT: remote}});
   const calls = fs.readFileSync(log, 'utf8').trim().split('\n').map(JSON.parse);
   return {root, result, calls};
 }
@@ -55,6 +63,7 @@ test('release builds isolated verified source and uploads those assets', () => {
   assert.ok(archive); assert.ok(archive[1].includes('commit'));
   const build = f.calls.find(([name,args]) => name==='npm' && args[0]==='run');
   assert.notEqual(build[2], f.root);
+  assert.equal(fs.realpathSync(path.dirname(build[2])), fs.realpathSync(f.root));
   const release = f.calls.find(([name,args]) => name==='gh' && args[0]==='release' && args[1]==='create');
   for (const file of ['main.js','manifest.json','styles.css']) assert.ok(release[1].some(arg => arg.endsWith('/' + file) && fs.realpathSync(path.dirname(arg)) === fs.realpathSync(build[2])));
 });

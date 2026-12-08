@@ -36,13 +36,42 @@ test('OpenAI refusal remains visible in text order', async () => {
   const response = await api.sendOpenAIMessage({}, [], [], '', {});
   assert.equal(response.content.map(p => p.text).join('|'), 'before|declined|after');
 });
-test('large diff falls back before quadratic allocation and retains both sides', () => {
+test('large diffs preserve context around small edits, including blank lines', () => {
   const {lineDiff} = load('src/util/diff.ts');
-  const rows = lineDiff(Array(1100).fill('same').join('\n'), Array(1100).fill('same').join('\n'));
+  const before = Array.from({length: 1100}, (_, i) => 'line ' + i);
+  for (const replacement of ['changed', '']) {
+    const after = [...before]; after[550] = replacement;
+    const rows = lineDiff(before.join('\n'), after.join('\n'));
+    assert.equal(rows.filter(r => r.type === 'ctx').length, 1099);
+    assert.equal(rows.find(r => r.type === 'del').text, 'line 550');
+    assert.equal(rows.find(r => r.type === 'add').text, replacement);
+  }
+  assert.equal(lineDiff(before.join('\n'), before.join('\n')).length, 1100);
+  const rows = lineDiff(before.join('\n'), Array(1100).fill('other').join('\n'));
   assert.equal(rows.length, 2200);
-  assert.equal(rows[0].type, 'del');
-  assert.equal(rows[1100].type, 'add');
 });
+test('attachment matches do not consume the note search quota', async () => {
+  const files = [
+    ...Array.from({length: 4}, (_, i) => ({path: 'match' + i + '.png', extension: 'png'})),
+    {path: 'match.md', extension: 'md'}, {path: 'content.md', extension: 'md'},
+  ];
+  const result = await executor()({vault: {getFiles: () => files, cachedRead: async () => 'match'}}, 'search_vault', {query: 'match', searchContent: true, limit: 2}, () => {});
+  assert.match(result.result, /Found 2 result/);
+  assert.match(result.result, /match.md/);
+  assert.match(result.result, /content.md/);
+  assert.doesNotMatch(result.result, /\.png/);
+});
+
+test('attachments fill only remaining search slots after notes', async () => {
+  const files = [
+    {path: 'match0.png', extension: 'png'},
+    {path: 'match1.png', extension: 'png'},
+    {path: 'match.md', extension: 'md'},
+  ];
+  const result = await executor()({vault: {getFiles: () => files}}, 'search_vault', {query: 'match', limit: 2}, () => {});
+  assert.equal(result.result, 'Found 2 result(s):\n- match.md\n- match0.png');
+});
+
 function pluginFixture(adapter = {}) {
   const notices = [];
   const types = load('src/types.ts');
@@ -138,4 +167,78 @@ test('empty successful custom discovery does not auto-select fallback models', a
   f.pending[0]({status: 200, json: {data: []}}); await done;
   assert.equal(f.plugin.settings.model, '');
   assert.deepEqual(f.notices, ['Loaded 0 models']);
+});
+
+test('history save failures notify once until storage recovers', async () => {
+  let failing = true;
+  const {plugin, notices} = pluginFixture({write: async () => {if (failing) throw Error('unavailable');}});
+  await plugin.saveChatHistory(); await plugin.saveChatHistory();
+  assert.equal(notices.length, 1);
+  failing = false; await plugin.saveChatHistory();
+  failing = true; await plugin.saveChatHistory();
+  assert.equal(notices.length, 2);
+});
+for (const provider of ['anthropic', 'custom']) {
+  for (const outcome of ['failed', 'stopped']) {
+    test(provider + ' ' + outcome + ' turn invalidates the previous OpenAI chain', async () => {
+      let reject;
+      const settings = {provider};
+      const {AgentLoop} = load('src/agent/loop.ts', {
+        '../api/client': {sendMessage: () => new Promise((_, fail) => {reject = fail;})},
+        '../api/openai': {clearOpenAIState: s => {s.previousResponseId = null;}},
+        '../tools/registry': {TOOL_DEFINITIONS: []}, '../tools/executor': {},
+        './context': {buildContext: () => ({})}, './system-prompt': {buildSystemPrompt: () => '', buildContextMessage: () => ''}, obsidian: {},
+      });
+      const loop = new AgentLoop({}, settings);
+      loop.openaiState.previousResponseId = 'previous';
+      const run = loop.run('message', {onThinking(){}, onResponse(){}, onError(){}});
+      if (outcome === 'stopped') loop.abort();
+      reject(new Error('failed')); await run;
+      assert.equal(loop.exportOpenAIState().previousResponseId, null);
+    });
+  }
+}
+
+test('search stops visiting files once notes fill the total limit', async () => {
+  function* files() {
+    yield {path: 'match.png', extension: 'png'};
+    yield {path: 'match2.png', extension: 'png'};
+    yield {path: 'match.md', extension: 'md'};
+    yield {get extension() {throw Error('visited after note quota filled');}};
+  }
+  const result = await executor()({vault: {getFiles: files}}, 'search_vault', {query: 'match', limit: 1}, () => {});
+  assert.equal(result.result, 'Found 1 result(s):\n- match.md');
+});
+test('large one-sided trimmed diffs avoid LCS allocation', () => {
+  class NoLcsArray extends Array {
+    static from() {throw Error('unexpected LCS allocation');}
+  }
+  const {lineDiff} = load('src/util/diff.ts', {}, {Array: NoLcsArray});
+  const large = ['first', ...Array(400000).fill('removed'), 'last'].join('\n');
+  const small = 'first\nlast';
+  for (const [before, after, type] of [[large, small, 'del'], [small, large, 'add']]) {
+    const rows = lineDiff(before, after);
+    assert.equal(rows.length, 400002);
+    assert.equal(rows[0].type, 'ctx');
+    assert.equal(rows.at(-1).type, 'ctx');
+    assert.equal(rows.slice(1, -1).every(row => row.type === type && row.text === 'removed'), true);
+  }
+});
+
+for (const [limit, expected] of [[0, 1], [0.5, 1], [1.5, 1], [-1, 1], [NaN, 10], [Infinity, 10]]) {
+  test('attachment-only search normalizes limit ' + limit, async () => {
+    const files = Array.from({length: 15}, (_, i) => ({path: 'match' + i + '.png', extension: 'png'}));
+    const result = await executor()({vault: {getFiles: () => files}}, 'search_vault', {query: 'match', limit}, () => {});
+    assert.equal(result.result, 'Found ' + expected + ' result(s):\n' + files.slice(0, expected).map(file => '- ' + file.path).join('\n'));
+  });
+}
+test('large diff without common edges does not slice input arrays', () => {
+  const {lineDiff} = load('src/util/diff.ts');
+  const before = Array(1100).fill('before');
+  const after = Array(1100).fill('after');
+  for (const lines of [before, after]) lines.slice = () => {throw Error('unnecessary input copy');};
+  const rows = lineDiff({split: () => before}, {split: () => after});
+  assert.equal(rows.length, 2200);
+  assert.equal(rows.slice(0, 1100).every(row => row.type === 'del'), true);
+  assert.equal(rows.slice(1100).every(row => row.type === 'add'), true);
 });
