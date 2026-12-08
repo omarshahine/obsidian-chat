@@ -225,10 +225,11 @@ test('large one-sided trimmed diffs avoid LCS allocation', () => {
   }
 });
 
-for (const limit of [0.5, 1.5, 0, -1, NaN, Infinity]) {
+for (const [limit, expected] of [[0, 1], [0.5, 1], [1.5, 1], [-1, 1], [NaN, 10], [Infinity, 10]]) {
   test('attachment-only search normalizes limit ' + limit, async () => {
-    const result = await executor()({vault: {getFiles: () => [{path: 'match.png', extension: 'png'}]}}, 'search_vault', {query: 'match', limit}, () => {});
-    assert.equal(result.result, 'Found 1 result(s):\n- match.png');
+    const files = Array.from({length: 15}, (_, i) => ({path: 'match' + i + '.png', extension: 'png'}));
+    const result = await executor()({vault: {getFiles: () => files}}, 'search_vault', {query: 'match', limit}, () => {});
+    assert.equal(result.result, 'Found ' + expected + ' result(s):\n' + files.slice(0, expected).map(file => '- ' + file.path).join('\n'));
   });
 }
 test('large diff without common edges does not slice input arrays', () => {
