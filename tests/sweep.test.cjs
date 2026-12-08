@@ -56,10 +56,20 @@ test('attachment matches do not consume the note search quota', async () => {
     {path: 'match.md', extension: 'md'}, {path: 'content.md', extension: 'md'},
   ];
   const result = await executor()({vault: {getFiles: () => files, cachedRead: async () => 'match'}}, 'search_vault', {query: 'match', searchContent: true, limit: 2}, () => {});
-  assert.match(result.result, /Found 4 result/);
+  assert.match(result.result, /Found 2 result/);
   assert.match(result.result, /match.md/);
   assert.match(result.result, /content.md/);
-  assert.doesNotMatch(result.result, /match2.png/);
+  assert.doesNotMatch(result.result, /\.png/);
+});
+
+test('attachments fill only remaining search slots after notes', async () => {
+  const files = [
+    {path: 'match0.png', extension: 'png'},
+    {path: 'match1.png', extension: 'png'},
+    {path: 'match.md', extension: 'md'},
+  ];
+  const result = await executor()({vault: {getFiles: () => files}}, 'search_vault', {query: 'match', limit: 2}, () => {});
+  assert.equal(result.result, 'Found 2 result(s):\n- match.md\n- match0.png');
 });
 
 function pluginFixture(adapter = {}) {

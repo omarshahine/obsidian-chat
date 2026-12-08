@@ -7,12 +7,7 @@ const {spawnSync} = require('node:child_process');
 const fixtureRoots = [];
 afterEach(() => {
   for (const root of fixtureRoots.splice(0)) {
-    if (process.platform === 'darwin') {
-      const cleanup = spawnSync('/usr/bin/trash', [root]);
-      assert.equal(cleanup.status, 0, String(cleanup.stderr));
-    } else {
-      fs.rmSync(root, {recursive: true, force: true});
-    }
+    fs.rmSync(root, {recursive: true, force: true});
     assert.equal(fs.existsSync(root), false);
   }
 });

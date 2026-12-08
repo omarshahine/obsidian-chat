@@ -252,7 +252,7 @@ async function searchVault(
     }
   }
 
-  const results = [...notes, ...attachments];
+  const results = [...notes, ...attachments.slice(0, limit - notes.length)];
   if (results.length === 0) {
     return { result: `No results found for "${input.query}".`, isError: false };
   }
