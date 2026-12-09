@@ -11,6 +11,31 @@ function load(file, mocks = {}, globals = {}) {
 }
 const registry = load('src/tools/registry.ts');
 function executor(globals) { return load('src/tools/executor.ts', {obsidian: {normalizePath: p => p, TFile: class {}}, './registry': registry}, globals).executeTool; }
+for (const hasMatches of [true, false]) {
+  test('content search preserves matches across unreadable notes: ' + hasMatches, async () => {
+    const files = [
+      ...(hasMatches ? [{path: 'match.png', extension: 'png'}] : []),
+      {path: 'unreadable.md', extension: 'md'},
+      {path: 'readable.md', extension: 'md'},
+    ];
+    const result = await executor()({vault: {
+      getFiles: () => files,
+      cachedRead: async file => {
+        if (file.path === 'unreadable.md') throw Error('read failed');
+        return hasMatches ? 'a match in the note' : 'unrelated content';
+      },
+    }}, 'search_vault', {query: 'match', searchContent: true}, () => {});
+    assert.equal(result.isError, false);
+    assert.match(result.result, /Search incomplete: could not read 1 Markdown file/);
+    if (hasMatches) {
+      assert.match(result.result, /Found 2 result/);
+      assert.match(result.result, /match.png/);
+      assert.match(result.result, /readable.md: .*a match in the note/);
+    } else {
+      assert.match(result.result, /No results found/);
+    }
+  });
+}
 for (const newline of ['\n', '\r\n']) {
   test('frontmatter insertion respects delimiter lines and line endings ' + JSON.stringify(newline), async () => {
     let data = ['---', 'title: "a---b"', '---', 'body'].join(newline);
