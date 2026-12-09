@@ -230,6 +230,7 @@ async function searchVault(
   const files = app.vault.getFiles();
   const notes: string[] = [];
   const attachments: string[] = [];
+  let unreadableNotes = 0;
 
   for (const file of files) {
     if (notes.length >= limit) break;
@@ -243,7 +244,13 @@ async function searchVault(
 
     if (searchContent && file.extension === "md") {
       // cachedRead() avoids redundant disk reads
-      const content = await app.vault.cachedRead(file);
+      let content: string;
+      try {
+        content = await app.vault.cachedRead(file);
+      } catch {
+        unreadableNotes++;
+        continue;
+      }
       const lowerContent = content.toLowerCase();
       const idx = lowerContent.indexOf(query);
       if (idx !== -1) {
@@ -256,12 +263,15 @@ async function searchVault(
   }
 
   const results = [...notes, ...attachments.slice(0, limit - notes.length)];
+  const incompleteNote = unreadableNotes > 0
+    ? `\nSearch incomplete: could not read ${unreadableNotes} Markdown file(s).`
+    : "";
   if (results.length === 0) {
-    return { result: `No results found for "${input.query}".`, isError: false };
+    return { result: `No results found for "${input.query}".${incompleteNote}`, isError: false };
   }
 
   return {
-    result: `Found ${results.length} result(s):\n${results.join("\n")}`,
+    result: `Found ${results.length} result(s):\n${results.join("\n")}${incompleteNote}`,
     isError: false,
   };
 }
