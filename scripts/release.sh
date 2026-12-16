@@ -57,9 +57,13 @@ cd "$(dirname "$0")/.."
 require_clean_current_main() {
   [[ -z "$(git status --porcelain)" ]] || { git status --short >&2; die "working tree is dirty."; }
   [[ "$(git branch --show-current)" == "main" ]] || die "not on main."
-  git fetch -q origin main --tags
-  [[ "$(git rev-parse HEAD)" == "$(git rev-parse origin/main)" ]] \
-    || die "main is not at origin/main. Run: git pull --ff-only"
+  local remote_main remote_sha remote_ref
+  remote_main="$(git ls-remote --exit-code origin refs/heads/main)" \
+    || die "could not query remote main."
+  read -r remote_sha remote_ref <<< "$remote_main"
+  [[ -n "$remote_sha" && "$remote_ref" == "refs/heads/main" ]] || die "remote main was not found."
+  [[ "$(git rev-parse HEAD)" == "$remote_sha" ]] \
+    || die "main is not at remote main. Run: git pull --ff-only"
 }
 
 require_tag_absent() {
@@ -146,15 +150,21 @@ tag() {
     --json status,conclusion --jq '.[0] | "\(.status) \(.conclusion)"')"
   [[ "$ci" == "completed success" ]] || die "main CI on ${sha:0:7} is '${ci:-not found}', not 'completed success'."
 
-  echo "==> Building"
-  # The build overwrites main.js, so a dry run only prints it and skips the
-  # checks on its output.
-  run npm run build
-  if (( ! DRY_RUN )); then
+  echo "==> Building verified source"
+  local build_dir=""
+  local release_assets=()
+  if (( DRY_RUN )); then
+    echo "    [dry-run] archive $sha into an isolated directory; npm ci; npm run build"
+    release_assets=("${ASSETS[@]}")
+  else
+    build_dir="$(mktemp -d "${TMPDIR:-/tmp}/obsidian-chat-release.XXXXXX")"
+    trap "trash '$build_dir'" EXIT
+    git archive "$sha" | tar -xf - -C "$build_dir"
+    (cd "$build_dir" && npm ci && npm run build)
     for f in "${ASSETS[@]}"; do
-      [[ -f "$f" ]] || die "missing release asset $f"
+      [[ -f "$build_dir/$f" ]] || die "missing release asset $f"
+      release_assets+=("$build_dir/$f")
     done
-    [[ -z "$(git status --porcelain)" ]] || die "build changed tracked files."
   fi
 
   echo "==> Tagging $VERSION at ${sha:0:7}"
@@ -164,10 +174,10 @@ tag() {
 
   echo "==> Creating GitHub release"
   if [[ -n "$notes" ]]; then
-    run gh release create "$VERSION" "${ASSETS[@]}" --repo "$REPO" \
+    run gh release create "$VERSION" "${release_assets[@]}" --repo "$REPO" \
       --title "$VERSION" --notes-file "$notes" --verify-tag
   else
-    run gh release create "$VERSION" "${ASSETS[@]}" --repo "$REPO" \
+    run gh release create "$VERSION" "${release_assets[@]}" --repo "$REPO" \
       --title "$VERSION" --generate-notes --verify-tag
   fi
 

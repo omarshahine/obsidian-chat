@@ -101,10 +101,12 @@ async function ensureParentFolder(app: App, filePath: string): Promise<void> {
 }
 
 function findFrontmatterEnd(content: string): number {
-  if (!content.startsWith("---")) return -1;
-  const secondDash = content.indexOf("---", 3);
-  if (secondDash === -1) return -1;
-  return secondDash + 3;
+  const opening = /^(?:\uFEFF)?---[ \t]*\r?\n/.exec(content);
+  if (!opening) return -1;
+  const closing = /^---[ \t]*(?=\r?$)/gm;
+  closing.lastIndex = opening[0].length;
+  const match = closing.exec(content);
+  return match ? match.index + match[0].length : -1;
 }
 
 // ─── Tool Implementations ───────────────────────────────────────────────────
@@ -195,7 +197,8 @@ async function editDocument(
           case "after_frontmatter": {
             const fmEnd = findFrontmatterEnd(data);
             if (fmEnd === -1) return content + "\n" + data;
-            return data.substring(0, fmEnd) + "\n" + content + data.substring(fmEnd);
+            const newline = data.includes("\r\n") ? "\r\n" : "\n";
+            return data.substring(0, fmEnd) + newline + content + data.substring(fmEnd);
           }
           default:
             return data; // Unknown position, return unchanged
@@ -220,22 +223,34 @@ async function searchVault(
 ): Promise<ToolResult> {
   const query = (input.query as string).toLowerCase();
   const searchContent = input.searchContent as boolean | undefined;
-  const limit = Math.min((input.limit as number) || 10, 50);
+  const requestedLimit = typeof input.limit === "number" && Number.isFinite(input.limit)
+    ? input.limit : 10;
+  const limit = Math.max(1, Math.min(Math.floor(requestedLimit), 50));
 
-  const files = app.vault.getMarkdownFiles();
-  const results: string[] = [];
+  const files = app.vault.getFiles();
+  const notes: string[] = [];
+  const attachments: string[] = [];
+  let unreadableNotes = 0;
 
   for (const file of files) {
-    if (results.length >= limit) break;
+    if (notes.length >= limit) break;
+    const results = file.extension === "md" ? notes : attachments;
+    if (results.length >= limit) continue;
 
     if (file.path.toLowerCase().includes(query)) {
       results.push(`- ${file.path}`);
       continue;
     }
 
-    if (searchContent) {
+    if (searchContent && file.extension === "md") {
       // cachedRead() avoids redundant disk reads
-      const content = await app.vault.cachedRead(file);
+      let content: string;
+      try {
+        content = await app.vault.cachedRead(file);
+      } catch {
+        unreadableNotes++;
+        continue;
+      }
       const lowerContent = content.toLowerCase();
       const idx = lowerContent.indexOf(query);
       if (idx !== -1) {
@@ -247,12 +262,16 @@ async function searchVault(
     }
   }
 
+  const results = [...notes, ...attachments.slice(0, limit - notes.length)];
+  const incompleteNote = unreadableNotes > 0
+    ? `\nSearch incomplete: could not read ${unreadableNotes} Markdown file(s).`
+    : "";
   if (results.length === 0) {
-    return { result: `No results found for "${input.query}".`, isError: false };
+    return { result: `No results found for "${input.query}".${incompleteNote}`, isError: false };
   }
 
   return {
-    result: `Found ${results.length} result(s):\n${results.join("\n")}`,
+    result: `Found ${results.length} result(s):\n${results.join("\n")}${incompleteNote}`,
     isError: false,
   };
 }
@@ -484,7 +503,7 @@ function getCurrentDatetime(): ToolResult {
     second: "2-digit",
     timeZoneName: "short",
   });
-  const dateOnly = now.toISOString().split("T")[0]; // YYYY-MM-DD for daily notes
+  const dateOnly = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`; // YYYY-MM-DD for daily notes
 
   return {
     result: `Local: ${local}\nISO: ${iso}\nDate: ${dateOnly}`,

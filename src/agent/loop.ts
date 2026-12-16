@@ -235,6 +235,11 @@ export class AgentLoop {
 
       callbacks.onThinking();
 
+      // Invalidate the live chain before dispatch, including failed or stopped turns.
+      if (this.settings.provider === "anthropic" || this.settings.provider === "custom") {
+        clearOpenAIState(this.openaiState);
+      }
+      const requestState = { ...this.openaiState };
       let response;
       try {
         response = await sendMessage(
@@ -242,7 +247,7 @@ export class AgentLoop {
           this.messages,
           TOOL_DEFINITIONS,
           systemPrompt,
-          this.openaiState
+          requestState
         );
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
@@ -257,6 +262,8 @@ export class AgentLoop {
       debugLog(this.app, "API_RESPONSE", { stopReason: response.stopReason, contentTypes: response.content.map(b => b.type), usage: response.usage });
 
       if (stopped()) return;
+
+      this.openaiState = requestState;
 
       // Process response content blocks
       const toolCalls: ContentBlock[] = [];
