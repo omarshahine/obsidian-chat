@@ -55,6 +55,9 @@ export async function sendOpenAIMessage(
     name: t.name,
     description: t.description,
     parameters: t.inputSchema,
+    // Responses may normalize an unspecified strict schema to require every
+    // property. ask_user must continue to accept question-only calls.
+    ...(t.name === "ask_user" ? { strict: false } : {}),
   }));
 
   if (settings.enableWebSearch) {

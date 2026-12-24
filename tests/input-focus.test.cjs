@@ -9,7 +9,7 @@ const ts = require('typescript');
 const component = fs.readFileSync('src/ui/ChatContainer.svelte', 'utf8');
 const script = component.match(/<script lang="ts">([\s\S]*?)<\/script>/)[1];
 const ast = ts.createSourceFile('ChatContainer.ts', script, ts.ScriptTarget.Latest, true);
-const names = new Set(['handleSend', 'handleKeydown', 'keepFocus', 'resetHeight', 'setInputEnabled', 'focus', 'showAskUser', 'cancelAskUser', 'handleSessionChange']);
+const names = new Set(['handleSend', 'handleKeydown', 'keepFocus', 'resetHeight', 'setInputEnabled', 'focus', 'showAskUser', 'cancelAskUser', 'answerAskUser', 'handleAskUserOption', 'handleSessionChange']);
 const declarations = ast.statements.filter(node => ts.isFunctionDeclaration(node) && names.has(node.name?.text));
 assert.equal(declarations.length, names.size);
 const handlers = ts.transpile(declarations.map(node => node.getText(ast).replace(/^export /, '')).join('\n'), { target: ts.ScriptTarget.ES2022 });
@@ -22,7 +22,7 @@ function fixture({ immediate = false } = {}) {
   const turns = [], callbacks = [], notices = [], sent = [], answers = [];
   const context = vm.createContext({
     inputText: '', inputEnabled: true, placeholder: 'Ask anything...', selection: null,
-    askUserResolve: null, textareaEl: { style: {}, focus() { active = 'textarea'; focusCalls++; } },
+    askUserResolve: null, askUserOptions: [], askUserQuestionId: 0, textareaEl: { style: {}, focus() { active = 'textarea'; focusCalls++; } },
     addUserMessage: text => answers.push(text),
     addAssistantMessage() {},
     onSend: (text, selection) => { sent.push({ text, selection }); pending = view.handleUserMessage(text, selection); },
@@ -171,6 +171,61 @@ test('pending question cue follows the free-text answer lifecycle', async () => 
   assert.equal(f.context.askUserResolve, null);
 });
 
+test('suggested answer resumes the paused turn once with its exact text', async () => {
+  const f = fixture();
+  const turn = f.send('initial');
+  const question = f.callbacks[0].onAskUser('Which note?', ['First note', 'Second note']);
+  assert.deepEqual(Array.from(f.context.askUserOptions, x => x.text), ['First note', 'Second note']);
+  f.context.inputText = 'draft for later';
+  const choice = f.context.askUserOptions[1];
+  f.context.handleAskUserOption(choice);
+  f.context.handleAskUserOption(choice);
+  f.key({});
+  assert.equal(await question, 'Second note');
+  assert.deepEqual(f.answers, ['Second note']);
+  assert.equal(f.sent.length, 1);
+  assert.equal(f.context.inputEnabled, false);
+  assert.equal(f.context.askUserOptions.length, 0);
+  assert.equal(f.context.inputText, 'draft for later');
+  assert.equal(f.active, 'textarea');
+  f.turns[0]();
+  await turn;
+});
+
+test('a typed alternative still answers a question with choices', async () => {
+  const f = fixture();
+  const question = f.context.showAskUser('Which note?', ['First', 'Second']);
+  f.send('Something else');
+  assert.equal(await question, 'Something else');
+  assert.equal(f.context.askUserOptions.length, 0);
+  assert.deepEqual(f.answers, ['Something else']);
+  assert.equal(f.sent.length, 0);
+});
+
+test('stale choices cannot answer the next question or start a user turn', async () => {
+  const f = fixture();
+  const old = f.context.showAskUser('First question?', ['Yes', 'No']);
+  const stale = f.context.askUserOptions[0];
+  f.view.handleStop();
+  assert.equal(await old, '');
+  assert.equal(f.context.askUserOptions.length, 0);
+  const current = f.context.showAskUser('New question?', ['Yes', 'No']);
+  f.context.handleAskUserOption(stale);
+  assert.equal(typeof f.context.askUserResolve, 'function');
+  assert.deepEqual(f.answers, []);
+  f.context.handleAskUserOption(f.context.askUserOptions[1]);
+  assert.equal(await current, 'No');
+  assert.deepEqual(f.answers, ['No']);
+});
+
+test('question-only cue remains and choices have accessible text buttons', () => {
+  assert.match(component, /role="status" aria-atomic="true"/);
+  assert.match(component, /Waiting for your answer/);
+  assert.match(component, /role="group" aria-label="Suggested answers"/);
+  assert.match(component, /onclick=\{\(\) => handleAskUserOption\(choice\)\}/);
+  assert.match(component, /aria-label=\{askUserResolve \? "Answer the question" : "Chat message"\}/);
+});
+
 test('stopping a pending question releases it and next send starts a new turn', async () => {
   const f = fixture({ immediate: true });
   const answer = f.context.showAskUser('Which note?');
@@ -205,9 +260,10 @@ for (const cancel of ['handleClear', 'onClose']) {
   test(`${cancel} releases a pending question and frees the current chat`, async () => {
     const f = fixture();
     const pending = f.send();
-    const question = f.context.showAskUser('Which note?');
+    const question = f.context.showAskUser('Which note?', ['First', 'Second']);
     await f.view[cancel]();
     assert.equal(await question, '');
+    assert.equal(f.context.askUserOptions.length, 0);
     assert.equal(f.context.askUserResolve, null);
     assert.equal(f.view.canSwitchSession(), true);
     f.turns[0]();

@@ -56,6 +56,8 @@
 
   // ask_user support
   let askUserResolve: ((value: string) => void) | null = $state(null);
+  let askUserOptions = $state<Array<{ questionId: number; text: string }>>([]);
+  let askUserQuestionId = 0;
 
   // Sync model prop to local state (also updateable via setModel)
   $effect(() => {
@@ -114,14 +116,16 @@
     messages.push({ id: nextId++, type: "error", text });
   }
 
-  export function showAskUser(question: string): Promise<string> {
+  export function showAskUser(question: string, options: readonly string[] = []): Promise<string> {
     addAssistantMessage(question);
     placeholder = "Type your answer...";
     inputEnabled = true;
-    textareaEl?.focus();
+    const questionId = ++askUserQuestionId;
+    askUserOptions = options.map((text) => ({ questionId, text }));
 
     return new Promise<string>((resolve) => {
       askUserResolve = resolve;
+      textareaEl?.focus();
     });
   }
 
@@ -129,6 +133,7 @@
   export function cancelAskUser(): void {
     const resolve = askUserResolve;
     askUserResolve = null;
+    askUserOptions = [];
     resolve?.("");
   }
 
@@ -198,18 +203,35 @@
     // Restore keyboard-button focus on this explicit send, before the reply runs.
     textareaEl?.focus();
 
-    if (askUserResolve) {
-      addUserMessage(text);
-      const resolve = askUserResolve;
-      askUserResolve = null;
-      resolve(text);
-      return;
-    }
+    if (answerAskUser(text)) return;
 
     // Pass current selection and consume it (one-shot per send)
     const currentSelection = selection;
     selection = null;
     onSend(text, currentSelection);
+  }
+
+  /** Consume exactly one answer before the awaiting callback resumes. */
+  function answerAskUser(text: string): boolean {
+    const resolve = askUserResolve;
+    if (!resolve || !inputEnabled) return false;
+    askUserResolve = null;
+    askUserOptions = [];
+    // The promise continuation will resume the agent; lock immediately so a
+    // double tap or Enter cannot start a second user turn during that gap.
+    setInputEnabled(false);
+    addUserMessage(text);
+    resolve(text);
+    return true;
+  }
+
+  function handleAskUserOption(choice: { questionId: number; text: string }): void {
+    if (!askUserResolve || !inputEnabled || choice.questionId !== askUserQuestionId ||
+        !askUserOptions.some((option) => option.text === choice.text)) return;
+    // A choice is an explicit answer. Do not discard separately typed draft
+    // text or consume the note selection that belongs to the next user turn.
+    textareaEl?.focus();
+    answerAskUser(choice.text);
   }
 
   function handleKeydown(e: KeyboardEvent): void {
@@ -503,6 +525,18 @@
       <div class="ochat-answer-status">Waiting for your answer</div>
     {/if}
   </div>
+  {#if askUserResolve && askUserOptions.length > 0}
+    <div class="ochat-answer-options" role="group" aria-label="Suggested answers">
+      {#each askUserOptions as choice (choice.questionId + ":" + choice.text)}
+        <button
+          type="button"
+          class="ochat-answer-option"
+          onmousedown={keepFocus}
+          onclick={() => handleAskUserOption(choice)}
+        >{choice.text}</button>
+      {/each}
+    </div>
+  {/if}
 
   <!-- Input bar -->
   <div class="ochat-input-bar">
@@ -915,6 +949,36 @@
     color: var(--text-normal);
     font-size: var(--font-ui-small);
     font-weight: var(--font-semibold);
+  }
+
+  .ochat-answer-options {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 4px 12px 8px;
+    background: var(--background-secondary);
+    flex-shrink: 0;
+    max-height: 160px;
+    overflow-y: auto;
+  }
+
+  .ochat-answer-option {
+    min-height: 44px;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    border: 1px solid var(--background-modifier-border);
+    border-radius: 16px;
+    padding: 6px 12px;
+    background: var(--background-primary);
+    color: var(--text-normal);
+    font-size: var(--font-ui-small);
+    cursor: pointer;
+  }
+
+  .ochat-answer-option:focus-visible {
+    outline: 2px solid var(--interactive-accent);
+    outline-offset: 2px;
   }
 
   .ochat-input-bar {
