@@ -226,6 +226,15 @@ test('question-only cue remains and choices have accessible text buttons', () =>
   assert.match(component, /aria-label=\{askUserResolve \? "Answer the question" : "Chat message"\}/);
 });
 
+test('long answers can wrap beyond Obsidian fixed-height button defaults', () => {
+  const styles = component.match(/\.ochat-answer-option\s*\{([^}]+)\}/)[1];
+  assert.match(styles, /(?:^|;)\s*height:\s*auto;/);
+  assert.match(styles, /min-height:\s*44px;/);
+  assert.match(styles, /text-align:\s*start;/);
+  assert.match(styles, /white-space:\s*normal;/);
+  assert.match(styles, /overflow-wrap:\s*anywhere;/);
+});
+
 test('stopping a pending question releases it and next send starts a new turn', async () => {
   const f = fixture({ immediate: true });
   const answer = f.context.showAskUser('Which note?');

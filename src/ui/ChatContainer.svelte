@@ -963,7 +963,9 @@
   }
 
   .ochat-answer-option {
+    height: auto;
     min-height: 44px;
+    text-align: start;
     max-width: 100%;
     white-space: normal;
     overflow-wrap: anywhere;
