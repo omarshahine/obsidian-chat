@@ -45,7 +45,8 @@ elif name=='npm':
   for file in ['main.js','manifest.json','styles.css']: Path(file).write_text('synthetic')
 `;
   for (const name of ['git','gh','npm','trash']) {fs.writeFileSync(path.join(root, 'bin', name), stub); fs.chmodSync(path.join(root, 'bin', name), 0o755);}
-  const result = spawnSync('bash', [path.join(root, 'scripts/release.sh'), 'tag', '1.5.1', ...(dry ? ['--dry-run'] : [])], {encoding: 'utf8', env: {...process.env, TMPDIR: root, PATH: path.join(root, 'bin') + ':' + process.env.PATH, CALL_LOG: log, REMOTE_RESULT: remote}});
+  const {version} = JSON.parse(fs.readFileSync(path.join(root, 'manifest.json'), 'utf8'));
+  const result = spawnSync('bash', [path.join(root, 'scripts/release.sh'), 'tag', version, ...(dry ? ['--dry-run'] : [])], {encoding: 'utf8', env: {...process.env, TMPDIR: root, PATH: path.join(root, 'bin') + ':' + process.env.PATH, CALL_LOG: log, REMOTE_RESULT: remote}});
   const calls = fs.readFileSync(log, 'utf8').trim().split('\n').map(JSON.parse);
   return {root, result, calls};
 }
