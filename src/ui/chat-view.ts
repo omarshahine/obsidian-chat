@@ -216,10 +216,10 @@ export class ObsidianChatView extends ItemView {
           chat.addAssistantMessage(text);
           history.push({ type: "assistant", text });
         },
-        onAskUser: async (question) => {
+        onAskUser: async (question, options) => {
           chat.hideThinking();
           chat.setInputEnabled(true);
-          const answer = await chat.showAskUser(question);
+          const answer = await chat.showAskUser(question, options);
           if (turn === this.turn) chat.setInputEnabled(false);
           return answer;
         },

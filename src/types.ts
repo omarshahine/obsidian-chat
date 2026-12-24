@@ -109,7 +109,7 @@ export interface AgentCallbacks {
   onToolCall: (name: string, input: Record<string, unknown>) => void;
   onToolResult: (name: string, result: ToolResult) => void;
   onResponse: (text: string) => void;
-  onAskUser: (question: string) => Promise<string>;
+  onAskUser: (question: string, options?: readonly string[]) => Promise<string>;
   onError: (error: string) => void;
 }
 

@@ -267,3 +267,50 @@ test('large diff without common edges does not slice input arrays', () => {
   assert.equal(rows.slice(0, 1100).every(row => row.type === 'del'), true);
   assert.equal(rows.slice(1100).every(row => row.type === 'add'), true);
 });
+
+
+test('ask_user legacy calls keep question-only behavior and options return a string answer', async () => {
+  const tool = registry.TOOL_DEFINITIONS.find(t => t.name === 'ask_user');
+  assert.deepEqual(Array.from(tool.inputSchema.required), ['question']);
+  assert.equal(tool.inputSchema.properties.options.type, 'array');
+  const calls = [];
+  const answer = async (question, options) => {
+    calls.push({question, options: options === undefined ? undefined : Array.from(options)});
+    return 'a different answer';
+  };
+  const legacy = await executor()({}, 'ask_user', {question: 'Which?'}, answer);
+  const choices = await executor()({}, 'ask_user',
+    {question: 'Which?', options: [' First ', 'Second']}, answer);
+  assert.deepEqual(calls, [
+    {question: 'Which?', options: undefined},
+    {question: 'Which?', options: ['First', 'Second']},
+  ]);
+  assert.equal(legacy.result, 'a different answer');
+  assert.equal(choices.result, 'a different answer');
+  assert.equal(choices.isError, false);
+});
+
+test('ask_user refuses invalid choices without pausing the user', async () => {
+  const invalid = [null, 'yes', [], ['one'], ['a', ' a '], ['a', 2], ['a', ' '],
+    ['a', 'b'.repeat(121)], ['1','2','3','4','5','6','7']];
+  for (const options of invalid) {
+    let called = false;
+    const result = await executor()({}, 'ask_user', {question: 'Which?', options}, () => {called = true;});
+    assert.equal(result.isError, true, JSON.stringify(options));
+    assert.equal(called, false);
+  }
+});
+
+test('OpenAI ask_user opts out of schema strictness to keep choices optional', async () => {
+  let request;
+  const api = load('src/api/openai.ts', {
+    obsidian: {requestUrl: async options => {
+      request = JSON.parse(options.body);
+      return {status: 200, json: {output: []}};
+    }},
+  });
+  const tool = registry.TOOL_DEFINITIONS.find(t => t.name === 'ask_user');
+  await api.sendOpenAIMessage({}, [], [tool], '', {});
+  assert.equal(request.tools[0].strict, false);
+  assert.deepEqual(request.tools[0].parameters.required, ['question']);
+});

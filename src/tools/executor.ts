@@ -1,8 +1,8 @@
 import { App, TFile, normalizePath } from "obsidian";
-import type { ToolResult } from "../types";
+import type { AgentCallbacks, ToolResult } from "../types";
 import { TOOL_DEFINITIONS } from "./registry";
 
-type AskUserCallback = (question: string) => Promise<string>;
+type AskUserCallback = AgentCallbacks["onAskUser"];
 
 /** Each tool's `required` params, read once from its schema. */
 const REQUIRED_PARAMS = new Map(
@@ -535,11 +535,27 @@ async function askUser(
   input: Record<string, unknown>,
   onAskUser: AskUserCallback
 ): Promise<ToolResult> {
-  const question = input.question as string;
-  if (!question) {
-    return { result: "'question' parameter is required.", isError: true };
+  const question = input.question;
+  if (typeof question !== "string" || !question.trim()) {
+    return { result: "'question' must be a non-empty string.", isError: true };
   }
 
-  const answer = await onAskUser(question);
+  // Provider JSON schemas guide the model but are not a runtime guarantee.
+  // Reject malformed or duplicate options before pausing the conversation.
+  let options: string[] | undefined;
+  if (input.options !== undefined) {
+    if (!Array.isArray(input.options) || input.options.length < 2 ||
+        input.options.length > 6 || input.options.some(
+          (option) => typeof option !== "string" || !option.trim() || option.trim().length > 120
+        )) {
+      return { result: "'options' must contain 2–6 non-empty strings of at most 120 characters.", isError: true };
+    }
+    options = input.options.map((option: string) => option.trim());
+    if (new Set(options).size !== options.length) {
+      return { result: "'options' must be distinct.", isError: true };
+    }
+  }
+
+  const answer = await onAskUser(question, options);
   return { result: answer, isError: false };
 }
